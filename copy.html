@@ -343,7 +343,7 @@
     $('k-closed').textContent = cur.closedPositions ? `${cur.closedPositions} gesloten, ${fmt('.0f')(cur.winRatePct)}% met winst` : 'Nog niets gesloten';
     const ss = s.strategies || { follow: s };
     const best = ORDER.filter((k) => ss[k] && ss[k].closedPositions + ss[k].openPositions).sort((a, b) => ss[b].totalPnlSol - ss[a].totalPnlSol)[0];
-    const per = s.buyPct != null ? `${fmt('.0f')(s.buyPct)}% van de wallet` : sol(s.tradeSol, 0);
+    const per = s.newBuyPct != null ? `${fmt('.0f')(s.newBuyPct)}% van de wallet (nieuwe trader) of ${fmt('.0f')(s.buyPct)}% (bewezen: ${s.provenCopies}+ kopieën, gemiddeld +${fmt('.0f')(s.provenAvgPct)}%)` : s.buyPct != null ? `${fmt('.0f')(s.buyPct)}% van de wallet` : sol(s.tradeSol, 0);
     const named = D.wallets.filter((w) => w.following && NAMES_W.get(w.wallet)).map((w) => NAMES_W.get(w.wallet));
     const who = named.length ? ` (${named.slice(0, 3).join(', ')}${s.following > Math.min(3, named.length) ? ` en ${s.following - Math.min(3, named.length)} andere` : ''})` : '';
     $('take').textContent = `Volgt ${s.following} trader${s.following === 1 ? '' : 's'}${who} en koopt per kopie voor ${per}.`
@@ -354,7 +354,7 @@
     $('fresh').classList.toggle('stale', (Date.now() - new Date(s.updatedAt)) / 3.6e6 > (live ? 0.5 : 3));
     $('mode').textContent = (live ? `Mac live${s.medianLagSec != null ? ` · vertraging ${fmt('.0f')(s.medianLagSec)} s` : ''}` : 'Uurlijkse check (Mac uit?)')
       + (LIVE && D.positions.length ? ` · live prijzen ${NL.format('%H:%M:%S')(LIVE.at)}` : '');
-    $('r-size').textContent = s.buyPct != null ? fmt('.0f')(s.buyPct) + '%' : sol(s.tradeSol, 0);
+    $('r-size').textContent = s.newBuyPct != null ? `${fmt('.0f')(s.newBuyPct)}% nieuw · ${fmt('.0f')(s.buyPct)}% bewezen` : s.buyPct != null ? fmt('.0f')(s.buyPct) + '%' : sol(s.tradeSol, 0);
     if (s.walletStartSol != null) $('r-start').textContent = sol(s.walletStartSol, 0);
     $('r-slip').textContent = fmt('.0f')(s.slippagePct) + '%';
     $('r-fee').textContent = sol(s.feeSol);

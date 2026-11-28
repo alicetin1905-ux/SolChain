@@ -16,7 +16,8 @@ Settings (environment):
   NTFY_TOPIC     ntfy.sh topic for phone notifications (keep it secret: anyone with the name can read them)
   TRADE_SOL      SOL per copied buy in the wallet backtest of score.py (default 1)
   WALLET_SOL     SOL each strategy's paper wallet starts with (default 5)
-  BUY_PCT        share of a strategy's wallet value each copied buy spends (default 10)
+  BUY_PCT        share of the wallet's value each copied buy spends, for a proven wallet (default 15)
+  NEW_BUY_PCT    the same for a wallet on trial: fewer than 5 closed copies averaging +10% (default 5)
   SLIPPAGE_PCT   price penalty per fill for arriving after the leader (default 3)
   FEE_SOL        network + priority fee per fill (default 0.001)
 """
@@ -33,7 +34,10 @@ FOLLOW = int(os.environ.get("FOLLOW") or 10)
 EARLY_FOLLOW = int(os.environ.get("EARLY_FOLLOW") or 0)  # early buyers snipe tokens of a few $1000s: too early to copy
 TRADE_SOL = float(os.environ.get("TRADE_SOL") or 1)
 WALLET_SOL = float(os.environ.get("WALLET_SOL") or 5)
-BUY_PCT = float(os.environ.get("BUY_PCT") or 10) / 100
+BUY_PCT = float(os.environ.get("BUY_PCT") or 15) / 100  # per buy, copying a wallet whose live copies proved themselves
+NEW_BUY_PCT = float(os.environ.get("NEW_BUY_PCT") or 5) / 100  # per buy, copying a wallet still on trial
+PROVEN_COPIES = 5   # closed copies a wallet needs ...
+PROVEN_AVG = 0.10   # ... averaging at least this much per SOL put in, before it gets the full BUY_PCT
 MIN_BUY_SOL = 0.05  # a smaller buy would mostly pay fees
 SLIP = float(os.environ.get("SLIPPAGE_PCT") or 3) / 100
 FEE_SOL = float(os.environ.get("FEE_SOL") or 0.001)
@@ -382,6 +386,37 @@ def failed_scoring():
     return {r["wallet"] for r in load_scores().get("wallets", []) if r["flags"]}
 
 
+_ARCHIVED = None
+
+
+def live_record(st):
+    """Per wallet: closed "follow" copies and their summed PnL per SOL put in, this run and the archived runs."""
+    global _ARCHIVED
+    if _ARCHIVED is None:
+        import glob
+        _ARCHIVED = collections.defaultdict(lambda: [0, 0.0])
+        for path in sorted(glob.glob(f"{DATA}/archive/paper_2*.json")):
+            try:
+                for p in json.load(open(path)).get("closed", []):
+                    if p.get("strategy", "follow") == "follow" and p.get("pnlSol") is not None and p.get("entrySol"):
+                        _ARCHIVED[p["wallet"]][0] += 1
+                        _ARCHIVED[p["wallet"]][1] += p["pnlSol"] / p["entrySol"]
+            except (FileNotFoundError, ValueError):
+                continue
+    res = collections.defaultdict(lambda: [0, 0.0], {w: list(v) for w, v in _ARCHIVED.items()})
+    for p in st.get("closed", []):
+        if p.get("strategy", "follow") == "follow" and p.get("pnlSol") is not None and p.get("entrySol"):
+            res[p["wallet"]][0] += 1
+            res[p["wallet"]][1] += p["pnlSol"] / p["entrySol"]
+    return res
+
+
+def buy_pct(st, wallet):
+    """A wallet on trial gets small buys until its own copies have made money; then it gets the full size."""
+    n, pnl = live_record(st).get(wallet, (0, 0.0))
+    return BUY_PCT if n >= PROVEN_COPIES and pnl / n >= PROVEN_AVG else NEW_BUY_PCT
+
+
 def losing_wallets(st):
     """Wallets whose copies (follow strategy) closed at a net loss after at least DROP_AFTER of them."""
     res = collections.defaultdict(list)
@@ -530,9 +565,9 @@ def apply_events(st, events, info, fill=model_fill):
             px = src = None
             leader_px = ev["sol"] / ev["dtok"]
             held = list(open_pos.values())
-            sizes = {}
+            sizes, pct = {}, buy_pct(st, w)
             for strat in STRATEGIES:
-                size = min(st["wallet"]["cash"][strat], BUY_PCT * wallet_value(st, strat, held))
+                size = min(st["wallet"]["cash"][strat], pct * wallet_value(st, strat, held))
                 sizes[strat] = size if size >= MIN_BUY_SOL else None
             if not skip and not any(sizes.values()):
                 skip = "noCash"  # every strategy's wallet is fully in open copies
@@ -561,7 +596,7 @@ def apply_events(st, events, info, fill=model_fill):
             if time.time() - ev["time"] < RECENT_SEC:
                 src_name = {"scored": "scored wallet", "early": "early buyer"}.get(st["wallets"][w].get("source"), "wallet")
                 spent = sizes.get("follow") or ev["spendSol"]
-                notify(f"Copied a buy: {sym}", f"{spent:.2f} SOL ({BUY_PCT:.0%} of the wallet), copying {src_name} {short(w)}"
+                notify(f"Copied a buy: {sym}", f"{spent:.2f} SOL ({pct:.0%} of the wallet{', on trial' if pct < BUY_PCT else ''}), copying {src_name} {short(w)}"
                        + (f", {lag:.0f} s after it." if lag is not None else "."), ["green_circle"])
             else:
                 st["caughtUp"] = st.get("caughtUp", 0) + 1
@@ -686,7 +721,8 @@ def publish(st, sp, top, engine):
     lags = [t["lagSec"] for t in st["trades"] if t.get("lagSec") is not None and t["side"] == "buy"]
     sources = collections.Counter(st["wallets"][w].get("source") for w in top)
     summary = {"startedAt": st["startedAt"], "updatedAt": st["updatedAt"], "engine": engine, "solUsd": sp,
-               "tradeSol": TRADE_SOL, "walletStartSol": st["wallet"]["startSol"], "buyPct": st["wallet"]["buyPct"] * 100,
+               "tradeSol": TRADE_SOL, "walletStartSol": st["wallet"]["startSol"], "buyPct": BUY_PCT * 100, "newBuyPct": NEW_BUY_PCT * 100, "provenCopies": PROVEN_COPIES, "provenAvgPct": PROVEN_AVG * 100,
+               "provenWallets": sorted(w for w, (n, pnl) in live_record(st).items() if n >= PROVEN_COPIES and pnl / n >= PROVEN_AVG),
                "minBuySol": MIN_BUY_SOL, "archives": st.get("archives", []), "slippagePct": SLIP * 100, "feeSol": FEE_SOL, "chasePct": CHASE * 100,
                "top10MaxPct": TOP10_MAX * 100, "dropAfter": DROP_AFTER, "following": len(top),
                "followingEarly": sources.get("early", 0), "followingScored": sources.get("scored", 0),

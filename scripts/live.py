@@ -262,5 +262,5 @@ def serve_dashboard():
 
 if __name__ == "__main__":
     serve_dashboard()
-    log(f"live paper engine starting; up to {P.FOLLOW} wallets, {P.WALLET_SOL:g} SOL paper wallet per strategy, {P.BUY_PCT:.0%} per buy")
+    log(f"live paper engine starting; up to {P.FOLLOW} wallets, {P.WALLET_SOL:g} SOL paper wallet per strategy, {P.NEW_BUY_PCT:.0%} per buy on trial, {P.BUY_PCT:.0%} once proven")
     asyncio.run(Engine().run())
