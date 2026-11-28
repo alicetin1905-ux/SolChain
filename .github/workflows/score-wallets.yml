@@ -28,13 +28,22 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Scout for quiet traders among every wallet the leaderboards have shown
+        if: ${{ !inputs.wallets }}
+        env:
+          SOL_RPC: ${{ secrets.SOL_RPC }}
+          SOL_RPC_FALLBACK: ${{ secrets.SOL_RPC_FALLBACK }}
+          RPC_THREADS: ${{ vars.RPC_THREADS || '2' }}
+          RPC_GIVE_UP: "20"
+          SCOUT_CHECKS: "300"  # one call per wallet
+        run: python -u scripts/scout.py data
       - name: Score candidate wallets on their recent history
         env:
           SOL_RPC: ${{ secrets.SOL_RPC }}
           SOL_RPC_FALLBACK: ${{ secrets.SOL_RPC_FALLBACK }}  # optional second provider while SOL_RPC is out of credits
           RPC_THREADS: ${{ vars.RPC_THREADS || '2' }}
           RPC_GIVE_UP: "20"  # stop when the RPC refuses everything (credits used up)
-          CANDIDATES: "15"        # lighter while the free public RPC stands in for Helius
+          CANDIDATES: "30"        # quiet traders from the scout
           KOL_MAX: "20"
           WALLET_TXS: "250"
           WALLET_TXS_DEEP: "500"
@@ -45,7 +54,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/scores.json data/fill_gaps.json data/names.json
+          git add data/scores.json data/fill_gaps.json data/names.json data/scout.json
           git diff --cached --quiet && exit 0
           git commit -m "Update wallet scores"
           git pull --rebase origin main

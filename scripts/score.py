@@ -9,7 +9,7 @@ data/scores.json as "selected"; the copy-trade engine follows those.
 
 Settings (environment):
   SOL_RPC        archival Solana RPC (Helius works)
-  CANDIDATES     wallets to score per run (default 30)
+  CANDIDATES     scouted wallets (scripts/scout.py) to score per run (default 30)
   WALLET_TXS     transactions to read per wallet (default 250)
   DAYS           history window in days (default 30)
   SCORE_ONLY     space-separated wallets to score now; their rows are merged into the existing scores
@@ -18,6 +18,7 @@ Settings (environment):
 """
 import collections, json, os, re, sys, time, urllib.request
 import paper as P
+import scout as S
 
 CANDIDATES = int(os.environ.get("CANDIDATES") or 30)
 WALLET_TXS = int(os.environ.get("WALLET_TXS") or 250)
@@ -107,12 +108,9 @@ def kol_scan():
 
 def candidates():
     out = [w["wallet"] for w in watchlist()] + list(KOLS) + list(kol_scan())
-    try:
-        traders = json.load(open(f"{P.DATA}/traders.json"))
-        out += [r["wallet"] for r in sorted((r for r in traders if r["botLike"] == "no"), key=lambda r: -r["pnlUsd"])[:CANDIDATES]]
-    except FileNotFoundError:
-        pass
-    out += P.early_buyers()[:CANDIDATES // 2]
+    # leaderboard and early-buyer wallets come through the scout (scripts/scout.py): only the quiet, active ones,
+    # most tokens won first, and not those that failed scoring in the last two weeks
+    out += S.picks(CANDIDATES)
     try:
         st = json.load(open(P.STATE))
         out += [w for w, i in st["wallets"].items() if i.get("following")]
@@ -313,6 +311,7 @@ def main():
         traders = set()
     early = set(P.early_buyers())
     watched = {w["wallet"]: w for w in watchlist()}
+    scouted = S.load()["wallets"]
     gaps, live, names = fill_gaps(sp), live_results(), kol_names()
 
     def judge(w, swaps, rate, span):
@@ -351,14 +350,17 @@ def main():
               + (f" ({', '.join(rows[w]['flags'])})" if rows[w]["flags"] else ", still passes"), file=sys.stderr)
     out = []
     for w, r in rows.items():
+        sc = scouted.get(w)
         r["source"] = ("watchlist" if w in watched else "kolscan" if w in KOLS else "early" if w in early
-                       else "leaderboard" if w in traders else "followed")
+                       else "leaderboard" if w in traders else "scout" if sc else "followed")
         if w in watched and watched[w].get("note"):
             r["note"] = watched[w]["note"]
         elif w in KOLS:
             r["note"] = KOLS[w]["note"]
         elif w in names:
             r["note"] = f"Kolscan {names[w]}"
+        elif sc:
+            r["note"] = f"Scout: profitable on {len(sc['tokens'])} token(s) ({', '.join(sc['tokens'][:3])}), {sc.get('txPerDay')} tx/day"
         r["scoredAt"] = P.now_iso()
         out.append(r)
     rows = out
