@@ -418,7 +418,7 @@ def buy_pct(st, wallet):
 
 
 def losing_wallets(st):
-    """Wallets whose copies (follow strategy) closed at a net loss after at least DROP_AFTER of them."""
+    """Wallets whose copies (follow strategy) closed at a net loss after at least DROP_AFTER of them, unless proven."""
     res = collections.defaultdict(list)
     for p in st.get("closed", []):
         if p.get("strategy", "follow") == "follow":
@@ -428,7 +428,9 @@ def losing_wallets(st):
         allowed = set(json.load(open(f"{DATA}/allowed.json")))
     except (FileNotFoundError, ValueError):
         allowed = set()
-    return {w for w, pnl in res.items() if len(pnl) >= DROP_AFTER and sum(pnl) < 0} | (set(st.get("blocked", [])) - allowed)
+    # a proven wallet (its copies over all runs average PROVEN_AVG or more) is judged on that whole record, not on a short dip
+    proven = {w for w, (n, pnl) in live_record(st).items() if n >= PROVEN_COPIES and pnl / n >= PROVEN_AVG}
+    return ({w for w, pnl in res.items() if len(pnl) >= DROP_AFTER and sum(pnl) < 0} - proven) | (set(st.get("blocked", [])) - allowed)
 
 
 def follow_list(st):
